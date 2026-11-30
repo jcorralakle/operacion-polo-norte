@@ -53,7 +53,7 @@ async function tablero(){
  if(!box.isConnected)return;
  const estados=familia.map(([nombre,validos])=>({nombre,listo:validos.some(v=>pruebas.has(v))}));
  const total=estados.filter(p=>p.listo).length;
- box.innerHTML='<div class="boardTitle"><h2>Misiones de la familia</h2><b>'+total+' de 12 confirmadas</b></div><p>Las confirmaciones aparecen al completar una misión en este navegador o al abrir aquí su sello de WhatsApp. Si falta un sello, pide que te lo manden.</p><ul>'+estados.map(p=>'<li><strong>'+p.nombre+'</strong><span class="'+(p.listo?'hecha':'pendiente')+'">'+(p.listo?'✓ Descifrado':'○ Por confirmar')+'</span></li>').join('')+'</ul>'+(total?'<button class="light" onclick="compartirTablero()">Compartir avance por WhatsApp</button>':'');
+ box.innerHTML='<div class="boardTitle"><h2>Misiones de la familia</h2><b>'+total+' de 12 confirmadas</b></div><p><span id="syncNote">Consultando el registro familiar…</span></p><ul>'+estados.map(p=>'<li><strong>'+p.nombre+'</strong><span class="'+(p.listo?'hecha':'pendiente')+'">'+(p.listo?'✓ Descifrado':'○ Sin confirmar')+'</span></li>').join('')+'</ul>'+(total?'<button class="light" onclick="compartirTablero()">Compartir avance por WhatsApp</button>':'');
 }
 async function recibirAvance(){
  const tag=location.hash.slice(7);
@@ -75,7 +75,31 @@ async function importarTablero(){
 
 const savedKey='polo-2026-reports';
 const getSaved=()=>JSON.parse(localStorage.getItem(savedKey)||'[]');
-function collect(tag){if(!/^[0-9a-f]{32}$/.test(tag))return false;localStorage.setItem(savedKey,JSON.stringify([...new Set([...getSaved(),tag])]));return true}
+const registryURL='https://script.google.com/macros/s/AKfycbx_LPor0iM8RJ40UQ6kogrgfpvmn8hVuyN1InUTfphwgC_sIHphxtoQyWztWR7q4Z4HAw/exec';
+let confirmed=new Set(), syncBusy=false, again=false, cbSerial=0;
+function readRegistry(){
+ return new Promise((ok,fail)=>{
+  const cb='poloCb'+Date.now()+(++cbSerial),script=document.createElement('script');
+  const clean=()=>{clearTimeout(timer);delete window[cb];script.remove()};
+  const timer=setTimeout(()=>{clean();fail(Error('Sin conexión'))},18000);
+  window[cb]=data=>{clean();if(data?.version===1&&Array.isArray(data.tags))ok(data.tags);else fail(Error('Registro inválido'))};
+  script.onerror=()=>{clean();fail(Error('Sin conexión'))};script.src=registryURL+'?callback='+cb;document.head.append(script)
+ })
+}
+async function syncFamily(){
+ if(syncBusy){again=true;return}syncBusy=true;
+ try{
+  let remote=await readRegistry(),remoteSet=new Set(remote);
+  const pending=getSaved().filter(t=>!remoteSet.has(t));
+  if(pending.length){await fetch(registryURL,{method:'POST',mode:'no-cors',credentials:'omit',body:new URLSearchParams({sellos:pending.join(',')})});remote=await readRegistry()}
+  confirmed=new Set(remote);
+  localStorage.setItem(savedKey,JSON.stringify([...new Set([...getSaved(),...remote])]));
+  await tablero();const note=document.querySelector('#syncNote');if(note)note.textContent=getSaved().every(t=>confirmed.has(t))?'Tablero familiar actualizado.':'Hay sellos pendientes de sincronizar. Vuelve a abrir el juego con conexión.';
+ }catch{const note=document.querySelector('#syncNote');if(note)note.textContent='Sin conexión con el registro. Se muestran las confirmaciones guardadas.'}
+ finally{syncBusy=false;if(again){again=false;syncFamily()}}
+}
+
+function collect(tag){if(!/^[0-9a-f]{32}$/.test(tag))return false;localStorage.setItem(savedKey,JSON.stringify([...new Set([...getSaved(),tag])]));syncFamily();return true}
 async function receiptTag(player,count){const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(player.token+':'+count));return Array.from(new Uint8Array(digest).slice(0,16),n=>n.toString(16).padStart(2,'0')).join('')}
 async function scoreRequest(action,idx){
  const player=agent,key='polo-2026-hints-'+player.token.slice(0,16);
@@ -131,10 +155,10 @@ async function ranking(){
  const player=agent;try{
  const result=await scoreRequest('ranking');if(agent!==player)return;
  const list=result.rows.map(row=>'<li><b>'+row.name+'</b> · '+(row.done?(row.winner?'🏆 ':'')+(row.hints===0?'Sin pistas':row.hints+' pista(s)'):'Sin comprobante recibido'+(row.hints?' · '+row.hints+' pista(s)':''))+'</li>').join('');
- show('<div class="wide"><h1>Cuadro de honor</h1><p>Aquí aparecen los comprobantes abiertos en este navegador. Gana quien terminó con menos pistas. Los empates comparten el primer lugar.</p><ol>'+list+'</ol>'+closeBtn+'</div>');
+ show('<div class="wide"><h1>Cuadro de honor</h1><p>Aquí aparecen las misiones registradas por la familia. Gana quien terminó con menos pistas. Los empates comparten el primer lugar.</p><ol>'+list+'</ol>'+closeBtn+'</div>');
  }catch(err){if(agent===player)show('<div class="wide"><h1>Cuadro de honor</h1><p id="notice"></p><button onclick="story()">Volver a mi misión</button>'+closeBtn+'</div>');if(agent===player)document.querySelector('#notice').textContent=err.message}
 }
-function finish(){scene('Sello de Santa · Misión cumplida','¡Se abrió el vagón!','<p>Los duendes saltan al andén. Rodolfo prende su nariz para alumbrar el camino a casa. Santa te entrega el regalo y tú, por fin, puedes ponerle nombre.</p><small>Esta Navidad te toca regalarle a</small><div class="seal">'+agent.recipient+'</div><p>«'+agent.giver+', fíjate en lo que le hace sonreír. Ahí está la pista para elegir su regalo».</p>'+(agent.receipt?'<p>Envía tu sello por privado a Jorge Antonio para participar en el cuadro de honor. El sello guarda las pistas que usaste sin revelar tu regalo.</p><button onclick="shareReceipt()">Enviar mi sello por WhatsApp</button>':'')+'<button onclick="home()">Guardar el secreto y salir ✦</button>','santa','Correo entregado · De regreso en el Polo Norte')}
+function finish(){scene('Sello de Santa · Misión cumplida','¡Se abrió el vagón!','<p>Los duendes saltan al andén. Rodolfo prende su nariz para alumbrar el camino a casa. Santa te entrega el regalo y tú, por fin, puedes ponerle nombre.</p><small>Esta Navidad te toca regalarle a</small><div class="seal">'+agent.recipient+'</div><p>«'+agent.giver+', fíjate en lo que le hace sonreír. Ahí está la pista para elegir su regalo».</p>'+(agent.receipt?'<p>Tu misión se registra automáticamente cuando hay conexión. También puedes mandar una copia del sello a Jorge Antonio.</p><button onclick="shareReceipt()">Enviar mi sello por WhatsApp</button>':'')+'<button onclick="home()">Guardar el secreto y salir ✦</button>','santa','Correo entregado · De regreso en el Polo Norte')}
 addEventListener('pagehide',home);function llegada(){if(location.hash.startsWith('#inv=')){readInvitation();return}if(location.hash.startsWith('#sello='))recibirAvance();else if(location.hash.startsWith('#avance='))importarTablero();else home()}
-addEventListener('hashchange',llegada);addEventListener('storage',()=>tablero().catch(()=>{}));addEventListener('pageshow',()=>{actualizarCuenta();tablero().catch(()=>{})});actualizarCuenta();setInterval(actualizarCuenta,30000);llegada()
+addEventListener('hashchange',llegada);addEventListener('storage',()=>tablero().catch(()=>{}));addEventListener('pageshow',()=>{actualizarCuenta();tablero().catch(()=>{})});actualizarCuenta();setInterval(actualizarCuenta,30000);llegada();syncFamily();addEventListener('online',syncFamily);document.addEventListener('visibilitychange',()=>{if(!document.hidden)syncFamily()});setInterval(()=>{if(!document.hidden)syncFamily()},45000)
 </script></html>
