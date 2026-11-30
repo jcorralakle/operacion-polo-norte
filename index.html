@@ -51,9 +51,14 @@ async function tablero(){
  const sellos=getSaved();
  const pruebas=new Set(await Promise.all(sellos.map(huella)));
  if(!box.isConnected)return;
- const estados=familia.map(([nombre,validos])=>({nombre,listo:validos.some(v=>pruebas.has(v))}));
+ // Confirmaciones de Jorge para misiones completadas antes de la sincronización.
+ const confirmadosPorOrganizador=new Set(['George','Karla']);
+ const estados=familia.map(([nombre,validos])=>{
+  const tieneSello=validos.some(v=>pruebas.has(v));
+  return {nombre,listo:tieneSello||confirmadosPorOrganizador.has(nombre),tieneSello};
+ });
  const total=estados.filter(p=>p.listo).length;
- box.innerHTML='<div class="boardTitle"><h2>Misiones de la familia</h2><b>'+total+' de 12 confirmadas</b></div><p><span id="syncNote">Consultando el registro familiar…</span></p><ul>'+estados.map(p=>'<li><strong>'+p.nombre+'</strong><span class="'+(p.listo?'hecha':'pendiente')+'">'+(p.listo?'✓ Descifrado':'○ Sin confirmar')+'</span></li>').join('')+'</ul>'+(total?'<button class="light" onclick="compartirTablero()">Compartir avance por WhatsApp</button>':'');
+ box.innerHTML='<div class="boardTitle"><h2>Misiones de la familia</h2><b>'+total+' de 12 confirmadas</b></div><p><span id="syncNote">Consultando el registro familiar…</span></p><ul>'+estados.map(p=>'<li><strong>'+p.nombre+'</strong><span class="'+(p.listo?'hecha':'pendiente')+'">'+(p.tieneSello?'✓ Descifrado':p.listo?'✓ Descifrado · falta sello':'○ Sin confirmar')+'</span></li>').join('')+'</ul>'+(total?'<button class="light" onclick="compartirTablero()">Compartir avance por WhatsApp</button>':'');
 }
 async function recibirAvance(){
  const tag=location.hash.slice(7);
